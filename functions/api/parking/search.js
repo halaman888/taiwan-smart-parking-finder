@@ -1,4 +1,5 @@
 import {
+  buildLotsFromLiveData,
   callPlacesApi,
   detectChainBrand,
   fetchTdxCityAvailability,
@@ -18,7 +19,6 @@ export async function onRequestPost({ request, env }) {
   }
 
   const radius = Math.min(Math.max(Number(body?.radiusMeters) || 1200, 200), 5000);
-  const brandHint = typeof body?.brand === 'string' ? body.brand : 'all';
 
   const parkingFieldMask = [
     'places.id',
@@ -35,18 +35,19 @@ export async function onRequestPost({ request, env }) {
     'places.parkingOptions',
   ].join(',');
 
-  const chainQueryMap = {
-    dodohome: '嘟嘟房 停車場',
-    'taiwan-parking': '台灣聯通 停車場',
-    '24tps': '24TPS 永固 便利停車',
-    all: '嘟嘟房 台灣聯通 24TPS 停車場',
-  };
-  const chainTextQuery = chainQueryMap[brandHint] || chainQueryMap.all;
-
   try {
     const city = nearestTdxCity(center.latitude, center.longitude);
 
-    const [nearbyResp, chainResp, liveResult] = await Promise.all([
+    // Fetch live TDX / City Open Data (primary) + optional Google Places Nearby (never consumes SearchText quota)
+    const [liveResult, nearbyResp] = await Promise.all([
+      fetchTdxCityAvailability(env, city.code).catch(() => ({
+        source: 'none',
+        sourceLabel: '無即時車位資訊',
+        configured: false,
+        cityCode: city.code,
+        items: [],
+        fetchedAt: null,
+      })),
       callPlacesApi(env, {
         url: 'https://places.googleapis.com/v1/places:searchNearby',
         fieldMask: parkingFieldMask,
@@ -60,50 +61,17 @@ export async function onRequestPost({ request, env }) {
             circle: { center, radius },
           },
         },
-      }),
-      callPlacesApi(env, {
-        url: 'https://places.googleapis.com/v1/places:searchText',
-        fieldMask: parkingFieldMask,
-        body: {
-          textQuery: chainTextQuery,
-          pageSize: 12,
-          languageCode: 'zh-TW',
-          regionCode: 'TW',
-          locationBias: {
-            circle: { center, radius },
-          },
-        },
       }).catch(() => ({ places: [] })),
-      fetchTdxCityAvailability(env, city.code).catch(() => ({
-        configured: false,
-        sourceLabel: '無即時車位資訊',
-        cityCode: city.code,
-        items: [],
-        fetchedAt: null,
-      })),
     ]);
 
-    const byId = new Map();
-    for (const p of [...(nearbyResp?.places || []), ...(chainResp?.places || [])]) {
-      if (!p?.id || !p?.location) continue;
-      const dist = haversineMeters(
-        center.latitude,
-        center.longitude,
-        p.location.latitude,
-        p.location.longitude
-      );
-      if (dist > Math.max(radius * 2.2, 2600)) continue;
-      if (!byId.has(p.id)) {
-        byId.set(p.id, { place: p, straightMeters: dist });
-      }
-    }
-
     const lots = [];
-    for (const [placeId, { place, straightMeters }] of byId.entries()) {
-      const name = place.displayName?.text || '未命名停車場';
-      const address = place.formattedAddress || '';
+    for (const place of nearbyResp?.places || []) {
+      if (!place?.id || !place?.location) continue;
       const lat = place.location.latitude;
       const lng = place.location.longitude;
+      const straightMeters = haversineMeters(center.latitude, center.longitude, lat, lng);
+      const name = place.displayName?.text || '未命名停車場';
+      const address = place.formattedAddress || '';
       const brand = detectChainBrand(name, address);
       const inferred = inferParkingSpecs(name, brand);
       const liveMatch = matchLiveParkingRecord(name, lat, lng, liveResult.items);
@@ -112,12 +80,11 @@ export async function onRequestPost({ request, env }) {
       const walkingMinutes = Math.max(1, Math.round(walkingMeters / 75));
       const placesEv = Number(place.evChargeOptions?.connectorCount || 0);
       const evConnectors = Math.max(placesEv, Number(liveMatch?.evCount || 0));
-
       const hasOfficialRate =
         liveMatch?.weekdayRatePerHour != null || liveMatch?.holidayRatePerHour != null;
 
       lots.push({
-        id: placeId,
+        id: place.id,
         name,
         address,
         lat,
@@ -151,10 +118,14 @@ export async function onRequestPost({ request, env }) {
       });
     }
 
+    // Add all nearby TDX / City Open Data lots (including Dodohome / Taiwan Parking / 24TPS & public lots)
+    const directLiveLots = buildLotsFromLiveData(center, radius, liveResult, lots);
+    lots.push(...directLiveLots);
+
     lots.sort((a, b) => a.walkingMeters - b.walkingMeters);
 
     return jsonResponse({
-      lots,
+      lots: lots.slice(0, 60),
       city: city.label,
       tdxConfigured: Boolean(liveResult.configured),
       liveSourceLabel: liveResult.sourceLabel || '',

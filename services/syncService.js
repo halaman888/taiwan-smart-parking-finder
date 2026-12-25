@@ -14,6 +14,8 @@ export {
   matchTdxAvailability,
   parseHourlyRatesFromText,
   tw97ToWgs84,
+  buildLotsFromLiveData,
+  geocodeTaiwanDestination,
 } from '../functions/_lib/parking.js';
 
 import {

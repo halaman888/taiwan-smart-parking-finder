@@ -25,6 +25,10 @@ export async function onRequestPost({ request, env }) {
     });
     return jsonResponse(data);
   } catch (err) {
+    // On daily quota limit, return empty suggestions so Enter-key search still works cleanly
+    if (err?.status === 429) {
+      return jsonResponse({ suggestions: [], quotaLimited: true });
+    }
     return jsonResponse({ error: err.message }, err.status || 502);
   }
 }

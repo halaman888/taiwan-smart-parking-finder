@@ -1,4 +1,4 @@
-import { callPlacesApi, jsonResponse } from '../../_lib/parking.js';
+import { geocodeTaiwanDestination, jsonResponse } from '../../_lib/parking.js';
 
 export async function onRequestPost({ request, env }) {
   const body = await request.json().catch(() => ({}));
@@ -8,16 +8,7 @@ export async function onRequestPost({ request, env }) {
   }
 
   try {
-    const data = await callPlacesApi(env, {
-      url: 'https://places.googleapis.com/v1/places:searchText',
-      fieldMask: 'places.id,places.displayName,places.formattedAddress,places.location',
-      body: {
-        textQuery,
-        languageCode: 'zh-TW',
-        regionCode: 'TW',
-        pageSize: 5,
-      },
-    });
+    const data = await geocodeTaiwanDestination(env, textQuery);
     return jsonResponse(data);
   } catch (err) {
     return jsonResponse({ error: err.message }, err.status || 502);

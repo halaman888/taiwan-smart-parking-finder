@@ -13,6 +13,8 @@ import {
   nearestTdxCity,
   fetchTdxCityAvailability,
   matchLiveParkingRecord,
+  buildLotsFromLiveData,
+  geocodeTaiwanDestination,
   runOperatorAndTdxSync,
 } from './services/syncService.js';
 
@@ -159,7 +161,7 @@ app.get('/api/places/:placeId', async (req, res) => {
   }
 });
 
-// 3. Places (New) Destination Text Search proxy
+// 3. Destination Search proxy (Google Places with automatic Nominatim quota fallback)
 app.post('/api/places/search', async (req, res) => {
   const textQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
   if (!textQuery || textQuery.length > 200) {
@@ -167,30 +169,20 @@ app.post('/api/places/search', async (req, res) => {
   }
 
   try {
-    const data = await callPlacesApi({
-      url: 'https://places.googleapis.com/v1/places:searchText',
-      fieldMask: 'places.id,places.displayName,places.formattedAddress,places.location',
-      body: {
-        textQuery,
-        languageCode: 'zh-TW',
-        regionCode: 'TW',
-        pageSize: 5,
-      },
-    });
+    const data = await geocodeTaiwanDestination(process.env, textQuery);
     return res.json(data);
   } catch (err) {
     return res.status(err.status || 502).json({ error: err.message });
   }
 });
 
-// 4. Smart Parking Search: Live Google Places API (New) + Firestore Supplements + TDX Real-Time Availability
+// 4. Smart Parking Search: Live TDX / City Open Data + optional Google Places Nearby + Firestore Supplements
 app.post('/api/parking/search', async (req, res) => {
   const center = toLatLng(req.body?.center);
   if (!center) {
     return res.status(400).json({ error: '請提供有效的目的地經緯度座標。' });
   }
   const radius = Math.min(Math.max(Number(req.body?.radiusMeters) || 1200, 200), 5000);
-  const brandHint = typeof req.body?.brand === 'string' ? req.body.brand : 'all';
 
   const parkingFieldMask = [
     'places.id',
@@ -207,18 +199,10 @@ app.post('/api/parking/search', async (req, res) => {
     'places.parkingOptions',
   ].join(',');
 
-  const chainQueryMap = {
-    dodohome: '嘟嘟房 停車場',
-    'taiwan-parking': '台灣聯通 停車場',
-    '24tps': '24TPS 永固 便利停車',
-    all: '嘟嘟房 台灣聯通 24TPS 停車場',
-  };
-  const chainTextQuery = chainQueryMap[brandHint] || chainQueryMap.all;
-
   try {
     const city = nearestTdxCity(center.latitude, center.longitude);
 
-    const [nearbyResp, chainResp, tdxResult] = await Promise.all([
+    const [nearbyResp, tdxResult] = await Promise.all([
       callPlacesApi({
         url: 'https://places.googleapis.com/v1/places:searchNearby',
         fieldMask: parkingFieldMask,
@@ -232,31 +216,19 @@ app.post('/api/parking/search', async (req, res) => {
             circle: { center, radius },
           },
         },
-      }),
-      callPlacesApi({
-        url: 'https://places.googleapis.com/v1/places:searchText',
-        fieldMask: parkingFieldMask,
-        body: {
-          textQuery: chainTextQuery,
-          pageSize: 12,
-          languageCode: 'zh-TW',
-          regionCode: 'TW',
-          locationBias: {
-            circle: { center, radius },
-          },
-        },
       }).catch(() => ({ places: [] })),
       fetchTdxCityAvailability(city.code).catch(() => ({
-        configured: Boolean(process.env.TDX_CLIENT_ID && process.env.TDX_CLIENT_SECRET),
+        source: 'none',
+        sourceLabel: '無即時車位資訊',
+        configured: false,
         cityCode: city.code,
         items: [],
         fetchedAt: null,
       })),
     ]);
 
-    // Merge & deduplicate live Google Places parking lots
     const byId = new Map();
-    for (const p of [...(nearbyResp?.places || []), ...(chainResp?.places || [])]) {
+    for (const p of nearbyResp?.places || []) {
       if (!p?.id || !p?.location) continue;
       const dist = haversineMeters(
         center.latitude,
@@ -376,10 +348,11 @@ app.post('/api/parking/search', async (req, res) => {
       });
     }
 
+    lots.push(...buildLotsFromLiveData(center, radius, tdxResult, lots));
     lots.sort((a, b) => a.walkingMeters - b.walkingMeters);
 
     return res.json({
-      lots,
+      lots: lots.slice(0, 60),
       city: city.label,
       tdxConfigured: Boolean(tdxResult.configured),
       liveSourceLabel: tdxResult.sourceLabel || '',
