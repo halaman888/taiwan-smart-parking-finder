@@ -308,6 +308,37 @@
         "supportsOnlinePayment",
         "status"
       ]
+    },
+    "FavoriteLocation": {
+      "title": "FavoriteLocation",
+      "description": "Per-user customizable quick-search destination slot (up to 3 slots: 1, 2, 3).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner",
+          "maxLength": 128
+        },
+        "slotIndex": {
+          "type": "number",
+          "description": "Favorite slot index (1, 2, or 3)"
+        },
+        "label": {
+          "type": "string",
+          "description": "Short display label on quick-search chip",
+          "maxLength": 24
+        },
+        "query": {
+          "type": "string",
+          "description": "Destination name or Taiwan address to search",
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of last update"
+        }
+      },
+      "required": ["ownerId", "slotIndex", "label", "query", "updatedAt"]
     }
   },
   "firestore": {
@@ -326,6 +357,10 @@
     "/activeParkingSessions/{sessionId}": {
       "schema": "ActiveParkingSession",
       "description": "Per-user active and historical parking sessions with timer and Find-My-Car records"
+    },
+    "/favoriteLocations/{favoriteId}": {
+      "schema": "FavoriteLocation",
+      "description": "Per-user customizable quick-search favorite locations (max 3 slots per user)"
     }
   }
 }

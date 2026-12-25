@@ -23,8 +23,10 @@ import {
   Loader2,
   MapPin,
   Navigation,
+  Pencil,
   Ruler,
   Search,
+  Star,
   Timer,
   User as UserIcon,
   Wallet,
@@ -34,6 +36,7 @@ import type {
   ActiveParkingSession,
   ChainBrand,
   DestinationPlace,
+  FavoriteLocation,
   ParkingLot,
   ParkingLotSupplement,
   ParkingType,
@@ -60,6 +63,10 @@ import { ParkingMap } from './components/ParkingMap';
 import { LotDetailModal } from './components/LotDetailModal';
 import { ActiveSessionTab } from './components/ActiveSessionTab';
 import { ProfileSettingsTab } from './components/ProfileSettingsTab';
+import {
+  FavoriteLocationsModal,
+  type FavoriteSlotDraft,
+} from './components/FavoriteLocationsModal';
 
 type TabKey = 'explore' | 'active' | 'profile';
 type BrandFilter = 'all' | 'dodohome' | 'taiwan-parking' | '24tps';
@@ -97,6 +104,8 @@ export default function App() {
   const [vehicles, setVehicles] = useState<UserVehicle[]>([]);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [sessions, setSessions] = useState<ActiveParkingSession[]>([]);
+  const [favorites, setFavorites] = useState<FavoriteLocation[]>([]);
+  const [showFavoriteModal, setShowFavoriteModal] = useState(false);
   const [supplementsByLotId, setSupplementsByLotId] = useState<
     Record<string, ParkingLotSupplement>
   >({});
@@ -137,16 +146,19 @@ export default function App() {
     let unsubVehicles: Unsubscribe | null = null;
     let unsubPayments: Unsubscribe | null = null;
     let unsubSessions: Unsubscribe | null = null;
+    let unsubFavorites: Unsubscribe | null = null;
     let unsubSupplements: Unsubscribe | null = null;
 
     const cleanup = () => {
       unsubVehicles?.();
       unsubPayments?.();
       unsubSessions?.();
+      unsubFavorites?.();
       unsubSupplements?.();
       unsubVehicles = null;
       unsubPayments = null;
       unsubSessions = null;
+      unsubFavorites = null;
       unsubSupplements = null;
     };
 
@@ -157,6 +169,7 @@ export default function App() {
         setVehicles([]);
         setPaymentMethods([]);
         setSessions([]);
+        setFavorites([]);
         setSupplementsByLotId({});
         return;
       }
@@ -201,6 +214,19 @@ export default function App() {
           setSessions(list);
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'activeParkingSessions')
+      );
+
+      unsubFavorites = onSnapshot(
+        query(collection(db, 'favoriteLocations'), where('ownerId', '==', currentUser.uid)),
+        (snap) => {
+          const list: FavoriteLocation[] = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<FavoriteLocation, 'id'>),
+          }));
+          list.sort((a, b) => a.slotIndex - b.slotIndex);
+          setFavorites(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'favoriteLocations')
       );
 
       unsubSupplements = onSnapshot(
@@ -783,6 +809,34 @@ export default function App() {
     );
   };
 
+  const handleSaveFavorites = async (drafts: FavoriteSlotDraft[]) => {
+    const currentUser = await ensureSignedIn();
+    if (!currentUser) return;
+    try {
+      const batch = writeBatch(db);
+      for (const slot of drafts) {
+        const docId = `${currentUser.uid}__slot_${slot.slotIndex}`;
+        const ref = doc(db, 'favoriteLocations', docId);
+        const cleanQuery = slot.query.trim().slice(0, 120);
+        const cleanLabel = (slot.label.trim() || cleanQuery).slice(0, 24);
+        if (cleanQuery && cleanLabel) {
+          batch.set(ref, {
+            ownerId: currentUser.uid,
+            slotIndex: slot.slotIndex,
+            label: cleanLabel,
+            query: cleanQuery,
+            updatedAt: serverTimestamp(),
+          });
+        } else if (favorites.some((f) => f.slotIndex === slot.slotIndex)) {
+          batch.delete(ref);
+        }
+      }
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'favoriteLocations');
+    }
+  };
+
   const handleRunSync = async (): Promise<SyncReport | null> => {
     const currentUser = await ensureSignedIn();
     if (!currentUser) return null;
@@ -889,8 +943,51 @@ export default function App() {
               </button>
             </div>
 
-            {/* Quick Destination Shortcuts */}
+            {/* Customizable 3 Favorite Locations + Popular Hotspots */}
             <div className="no-scrollbar mx-auto mt-2 flex max-w-6xl items-center gap-1.5 overflow-x-auto">
+              <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold text-amber-400">
+                <Star className="h-3 w-3" />
+                常用：
+              </span>
+              {([1, 2, 3] as const).map((slotIndex) => {
+                const fav = favorites.find((f) => f.slotIndex === slotIndex);
+                if (fav) {
+                  return (
+                    <button
+                      key={slotIndex}
+                      type="button"
+                      onClick={() => void searchDestinationByText(fav.query)}
+                      title={fav.query}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 hover:bg-amber-500/25"
+                    >
+                      {fav.label}
+                    </button>
+                  );
+                }
+                return (
+                  <button
+                    key={slotIndex}
+                    type="button"
+                    onClick={() => setShowFavoriteModal(true)}
+                    className="shrink-0 rounded-lg border border-dashed border-slate-700 px-2 py-0.5 text-[11px] font-medium text-slate-400 hover:border-amber-400/60 hover:text-amber-300"
+                  >
+                    + 常用{slotIndex}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setShowFavoriteModal(true)}
+                title="編輯 3 個常用地點"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-bold text-slate-300 hover:border-amber-400/50 hover:text-amber-300"
+              >
+                <Pencil className="h-2.5 w-2.5" />
+                編輯
+              </button>
+
+              <span className="mx-1 h-3.5 w-px shrink-0 bg-slate-700/70" />
+
               <span className="shrink-0 text-[11px] font-semibold text-slate-500">熱門：</span>
               {QUICK_DESTINATIONS.map((spot) => (
                 <button
@@ -1348,6 +1445,17 @@ export default function App() {
           onClose={() => setDetailLot(null)}
           onStartSession={handleStartSession}
           onUpdateSupplement={handleUpdateSupplement}
+        />
+      )}
+
+      {/* Customizable 3 Favorite Locations Modal */}
+      {showFavoriteModal && (
+        <FavoriteLocationsModal
+          isDark={isDark}
+          favorites={favorites}
+          currentDestinationName={destination?.name || searchInput}
+          onClose={() => setShowFavoriteModal(false)}
+          onSave={handleSaveFavorites}
         />
       )}
     </div>

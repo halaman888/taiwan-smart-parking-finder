@@ -108,6 +108,15 @@ export interface ParkingLotSupplement {
   updatedAt: { toMillis?: () => number } | string;
 }
 
+export interface FavoriteLocation {
+  id: string;
+  ownerId: string;
+  slotIndex: 1 | 2 | 3;
+  label: string;
+  query: string;
+  updatedAt: { toMillis?: () => number } | string;
+}
+
 export interface SyncReport {
   syncedAt: string;
   operators: {
