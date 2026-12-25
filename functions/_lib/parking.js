@@ -435,17 +435,33 @@ async function fetchTdxCityData(env, cityCode) {
     const parsedRates = parseHourlyRatesFromText(fareText);
     const name = String(entry?.CarParkName?.Zh_tw || meta?.CarParkName?.Zh_tw || '');
     if (!name) continue;
+
+    // Handle both top-level AvailableSpaces and TDX v1 Availabilities[] (SpaceType 1 = small car)
+    let availSpaces =
+      entry && Number.isFinite(Number(entry.AvailableSpaces))
+        ? Number(entry.AvailableSpaces)
+        : -1;
+    let totalSpaces =
+      entry && Number.isFinite(Number(entry.TotalSpaces)) ? Number(entry.TotalSpaces) : -1;
+    if (availSpaces < 0 && Array.isArray(entry?.Availabilities)) {
+      const carSlot =
+        entry.Availabilities.find((a) => Number(a.SpaceType) === 1) || entry.Availabilities[0];
+      if (carSlot && Number.isFinite(Number(carSlot.AvailableSpaces))) {
+        availSpaces = Number(carSlot.AvailableSpaces);
+      }
+      if (totalSpaces < 0 && carSlot && Number.isFinite(Number(carSlot.NumberOfSpaces))) {
+        totalSpaces = Number(carSlot.NumberOfSpaces);
+      }
+    }
+
     items.push({
       id: `tdx_${cityCode}_${id}`,
       name,
       address: String(meta?.Address || ''),
       lat: Number.isFinite(Number(pos?.PositionLat)) ? Number(pos.PositionLat) : null,
       lng: Number.isFinite(Number(pos?.PositionLon)) ? Number(pos.PositionLon) : null,
-      totalSpaces: Number.isFinite(Number(entry?.TotalSpaces)) ? Number(entry.TotalSpaces) : -1,
-      availableSpaces:
-        entry && Number.isFinite(Number(entry.AvailableSpaces))
-          ? Number(entry.AvailableSpaces)
-          : -1,
+      totalSpaces: totalSpaces >= 0 ? totalSpaces : -1,
+      availableSpaces: availSpaces >= 0 ? availSpaces : -1,
       weekdayRatePerHour: parsedRates?.weekdayRatePerHour ?? null,
       holidayRatePerHour: parsedRates?.holidayRatePerHour ?? null,
       rateNote: fareText.slice(0, 180),
@@ -453,6 +469,12 @@ async function fetchTdxCityData(env, cityCode) {
       parkingTypeHint: null,
       updatedAt: String(entry?.DataCollectTime || new Date().toISOString()),
     });
+  }
+
+  // If TDX returned zero records with live space counts for this city, let caller fall back to City Open Data
+  const liveCount = items.filter((i) => i.availableSpaces >= 0).length;
+  if (items.length === 0 || liveCount === 0) {
+    return null;
   }
 
   return {
@@ -522,13 +544,22 @@ async function fetchCityOpenDataLive(cityCode) {
   }
 
   if (cityCode === 'NewTaipei') {
-    const [avResp, descResp] = await Promise.all([
-      fetchWithTimeout('https://data.ntpc.gov.tw/api/datasets/e09b35a5-a738-48cc-b0f5-570b67ad9c78/json?page=0&size=1500', {}, 9000),
-      fetchWithTimeout('https://data.ntpc.gov.tw/api/datasets/b1464ef0-9c7c-4a6f-abf7-6bdf32847e68/json?page=0&size=1500', {}, 9000),
+    // data.ntpc.gov.tw caps each page at 1000 rows; fetch page 0 & page 1 in parallel (~1330 total lots)
+    const [avP0, avP1, descP0, descP1] = await Promise.all([
+      fetchWithTimeout('https://data.ntpc.gov.tw/api/datasets/e09b35a5-a738-48cc-b0f5-570b67ad9c78/json?page=0&size=1000', {}, 9000),
+      fetchWithTimeout('https://data.ntpc.gov.tw/api/datasets/e09b35a5-a738-48cc-b0f5-570b67ad9c78/json?page=1&size=1000', {}, 9000).catch(() => null),
+      fetchWithTimeout('https://data.ntpc.gov.tw/api/datasets/b1464ef0-9c7c-4a6f-abf7-6bdf32847e68/json?page=0&size=1000', {}, 9000),
+      fetchWithTimeout('https://data.ntpc.gov.tw/api/datasets/b1464ef0-9c7c-4a6f-abf7-6bdf32847e68/json?page=1&size=1000', {}, 9000).catch(() => null),
     ]);
-    if (!avResp.ok || !descResp.ok) return null;
-    const avList = await avResp.json();
-    const descList = await descResp.json();
+    if (!avP0.ok || !descP0.ok) return null;
+    const avList = [
+      ...(await avP0.json().catch(() => [])),
+      ...(avP1 && avP1.ok ? await avP1.json().catch(() => []) : []),
+    ];
+    const descList = [
+      ...(await descP0.json().catch(() => [])),
+      ...(descP1 && descP1.ok ? await descP1.json().catch(() => []) : []),
+    ];
     const avMap = new Map();
     for (const p of Array.isArray(avList) ? avList : []) {
       if (p?.ID) avMap.set(String(p.ID), Number(p.AVAILABLECAR ?? -9));
@@ -659,52 +690,56 @@ export async function fetchTdxCityAvailability(env, cityCode) {
     return cached.value;
   }
 
-  let result = null;
-  if (env?.TDX_CLIENT_ID && env?.TDX_CLIENT_SECRET) {
-    try {
-      result = await fetchTdxCityData(env, cityCode);
-    } catch {
-      result = null;
-    }
-  }
+  const hasCityOpenData = ['Taipei', 'NewTaipei', 'Taichung', 'Tainan'].includes(cityCode);
+  const [tdxData, cityData] = await Promise.all([
+    env?.TDX_CLIENT_ID && env?.TDX_CLIENT_SECRET
+      ? fetchTdxCityData(env, cityCode).catch(() => null)
+      : Promise.resolve(null),
+    hasCityOpenData ? fetchCityOpenDataLive(cityCode).catch(() => null) : Promise.resolve(null),
+  ]);
 
-  if (!result) {
-    try {
-      result = await fetchCityOpenDataLive(cityCode);
-    } catch {
-      result = null;
-    }
-  } else if (['Taipei', 'NewTaipei', 'Taichung', 'Tainan'].includes(cityCode)) {
-    // Enrich TDX rows missing coordinates or rates from City Open Data
-    try {
-      const cityData = await fetchCityOpenDataLive(cityCode);
-      if (cityData?.items?.length) {
-        const enrichedItems = result.items.map((item) => {
-          if (item.lat != null && item.weekdayRatePerHour != null) return item;
-          const matched = matchLiveParkingRecord(
-            item.name,
-            item.lat ?? NaN,
-            item.lng ?? NaN,
-            cityData.items
-          );
-          if (!matched) return item;
-          return {
-            ...item,
-            address: item.address || matched.address,
-            lat: item.lat ?? matched.lat,
-            lng: item.lng ?? matched.lng,
-            weekdayRatePerHour: item.weekdayRatePerHour ?? matched.weekdayRatePerHour,
-            holidayRatePerHour: item.holidayRatePerHour ?? matched.holidayRatePerHour,
-            rateNote: item.rateNote || matched.rateNote,
-            evCount: Math.max(item.evCount || 0, matched.evCount || 0),
-            parkingTypeHint: item.parkingTypeHint || matched.parkingTypeHint,
-          };
-        });
-        result = { ...result, items: enrichedItems };
+  let result = null;
+  if (tdxData && cityData) {
+    // Union TDX + City Open Data: enrich TDX rows AND keep City Open Data lots missing from TDX
+    const enrichedTdx = tdxData.items.map((item) => {
+      if (item.lat != null && item.weekdayRatePerHour != null && item.availableSpaces >= 0) {
+        return item;
       }
-    } catch {
-      // keep TDX data as-is
-    }
+      const matched = matchLiveParkingRecord(
+        item.name,
+        item.lat ?? NaN,
+        item.lng ?? NaN,
+        cityData.items
+      );
+      if (!matched) return item;
+      return {
+        ...item,
+        address: item.address || matched.address,
+        lat: item.lat ?? matched.lat,
+        lng: item.lng ?? matched.lng,
+        availableSpaces: item.availableSpaces >= 0 ? item.availableSpaces : matched.availableSpaces,
+        totalSpaces: item.totalSpaces >= 0 ? item.totalSpaces : matched.totalSpaces,
+        weekdayRatePerHour: item.weekdayRatePerHour ?? matched.weekdayRatePerHour,
+        holidayRatePerHour: item.holidayRatePerHour ?? matched.holidayRatePerHour,
+        rateNote: item.rateNote || matched.rateNote,
+        evCount: Math.max(item.evCount || 0, matched.evCount || 0),
+        parkingTypeHint: item.parkingTypeHint || matched.parkingTypeHint,
+      };
+    });
+
+    const tdxNames = new Set(enrichedTdx.map((i) => normalizeLotName(i.name)).filter(Boolean));
+    const extraCityItems = cityData.items.filter((c) => {
+      const n = normalizeLotName(c.name);
+      return !n || !tdxNames.has(n);
+    });
+
+    result = {
+      ...tdxData,
+      sourceLabel: `${tdxData.sourceLabel} + ${cityData.sourceLabel}`,
+      items: [...enrichedTdx, ...extraCityItems],
+    };
+  } else {
+    result = tdxData || cityData;
   }
 
   const finalValue = result || {
@@ -728,9 +763,10 @@ export function normalizeLotName(s) {
 
 export function matchLiveParkingRecord(lotName, lat, lng, liveItems = []) {
   if (!liveItems.length) return null;
+  if (/機慢車|機車專用|機車停車場/.test(String(lotName || ''))) return null;
   const target = normalizeLotName(lotName);
   let bestSpatial = null;
-  let bestSpatialDist = 140;
+  let bestSpatialDist = 65;
 
   for (const item of liveItems) {
     const candidate = normalizeLotName(item.name);
