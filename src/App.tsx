@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import {
   AlertTriangle,
+  Check,
   ChevronDown,
   ChevronUp,
   CreditCard,
@@ -69,7 +70,7 @@ import {
 } from './components/FavoriteLocationsModal';
 
 type TabKey = 'explore' | 'active' | 'profile';
-type BrandFilter = 'all' | 'dodohome' | 'taiwan-parking' | '24tps';
+type TopChainBrand = 'dodohome' | 'taiwan-parking' | '24tps';
 type SortKey = 'distance' | 'rate' | 'spaces';
 
 interface AutocompleteSuggestion {
@@ -124,14 +125,20 @@ export default function App() {
   const [detailLot, setDetailLot] = useState<ParkingLot | null>(null);
   const [sheetExpanded, setSheetExpanded] = useState(false);
 
-  // Filters & Display
-  const [brandFilter, setBrandFilter] = useState<BrandFilter>('all');
+  // Filters & Display (multi-select credit-card chains)
+  const [selectedBrands, setSelectedBrands] = useState<TopChainBrand[]>([]);
   const [flatOnly, setFlatOnly] = useState(false);
   const [availableOnly, setAvailableOnly] = useState(false);
   const [evOnly, setEvOnly] = useState(false);
   const [onlinePayOnly, setOnlinePayOnly] = useState(false);
   const [isHoliday, setIsHoliday] = useState(() => isTaiwanHoliday());
   const [sortBy, setSortBy] = useState<SortKey>('distance');
+
+  const toggleBrand = (brand: TopChainBrand) => {
+    setSelectedBrands((prev) =>
+      prev.includes(brand) ? prev.filter((b) => b !== brand) : [...prev, brand]
+    );
+  };
 
   const sessionTokenRef = useRef<string | null>(null);
   const lastSearchKeyRef = useRef<string>('');
@@ -271,8 +278,8 @@ export default function App() {
     return res.user;
   };
 
-  const fetchNearbyParking = async (dest: DestinationPlace, brand: BrandFilter = 'all') => {
-    const key = `${dest.lat.toFixed(4)},${dest.lng.toFixed(4)}:${brand}`;
+  const fetchNearbyParking = async (dest: DestinationPlace) => {
+    const key = `${dest.lat.toFixed(4)},${dest.lng.toFixed(4)}`;
     if (lastSearchKeyRef.current === key) return;
     lastSearchKeyRef.current = key;
 
@@ -286,7 +293,6 @@ export default function App() {
         body: JSON.stringify({
           center: { lat: dest.lat, lng: dest.lng },
           radiusMeters: 1200,
-          brand,
         }),
       });
       const data = await resp.json().catch(() => null);
@@ -338,7 +344,7 @@ export default function App() {
       };
       setDestination(dest);
       lastSearchKeyRef.current = '';
-      await fetchNearbyParking(dest, brandFilter);
+      await fetchNearbyParking(dest);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : '無法搜尋目的地。');
       setLoadingLots(false);
@@ -430,7 +436,7 @@ export default function App() {
       };
       setDestination(dest);
       lastSearchKeyRef.current = '';
-      await fetchNearbyParking(dest, brandFilter);
+      await fetchNearbyParking(dest);
     } catch (err) {
       setApiError(err instanceof Error ? err.message : '取得地點座標失敗');
       setLoadingLots(false);
@@ -456,7 +462,7 @@ export default function App() {
         setSearchInput('目前 GPS 位置');
         setDestination(dest);
         lastSearchKeyRef.current = '';
-        await fetchNearbyParking(dest, brandFilter);
+        await fetchNearbyParking(dest);
       },
       () => {
         setLoadingLots(false);
@@ -492,9 +498,28 @@ export default function App() {
     });
   }, [lots, supplementsByLotId]);
 
+  const brandCounts = useMemo(() => {
+    const counts: Record<TopChainBrand, number> = {
+      dodohome: 0,
+      'taiwan-parking': 0,
+      '24tps': 0,
+    };
+    for (const lot of mergedLots) {
+      if (lot.brand === 'dodohome' || lot.brand === 'taiwan-parking' || lot.brand === '24tps') {
+        counts[lot.brand] += 1;
+      }
+    }
+    return counts;
+  }, [mergedLots]);
+
   const filteredLots = useMemo(() => {
     const filtered = mergedLots.filter((lot) => {
-      if (brandFilter !== 'all' && lot.brand !== brandFilter) return false;
+      if (
+        selectedBrands.length > 0 &&
+        !(selectedBrands as ChainBrand[]).includes(lot.brand)
+      ) {
+        return false;
+      }
       if (flatOnly && lot.parkingType !== 'flat') return false;
       if (availableOnly && lot.availableSpaces <= 0) return false;
       if (evOnly && !lot.hasEvCharging) return false;
@@ -513,7 +538,7 @@ export default function App() {
     });
   }, [
     mergedLots,
-    brandFilter,
+    selectedBrands,
     flatOnly,
     availableOnly,
     evOnly,
@@ -1003,44 +1028,128 @@ export default function App() {
 
             {/* Horizontal Scrollable Quick Filter Chips */}
             <div className="no-scrollbar mx-auto mt-2.5 flex max-w-6xl items-center gap-2 overflow-x-auto pb-0.5">
-              {(
-                [
-                  { id: 'all', label: '全部' },
-                  { id: 'dodohome', label: '嘟嘟房' },
-                  { id: 'taiwan-parking', label: '台灣聯通' },
-                  { id: '24tps', label: '24TPS' },
-                ] as const
-              ).map((chip) => {
-                const active = brandFilter === chip.id;
-                let activeStyle = 'bg-amber-500 text-slate-950 border-amber-400';
-                if (chip.id === 'dodohome') activeStyle = 'bg-orange-500 text-white border-orange-400';
-                if (chip.id === 'taiwan-parking') activeStyle = 'bg-sky-500 text-white border-sky-400';
-                if (chip.id === '24tps') activeStyle = 'bg-emerald-500 text-slate-950 border-emerald-400';
+              <button
+                type="button"
+                onClick={() => setSelectedBrands([])}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-extrabold transition ${
+                  selectedBrands.length === 0
+                    ? 'border-amber-400 bg-amber-500 text-slate-950 shadow-sm shadow-amber-500/30'
+                    : isDark
+                      ? 'border-slate-700 bg-slate-800/70 text-slate-200 hover:border-slate-500'
+                      : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                全部
+              </button>
 
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => {
-                      setBrandFilter(chip.id);
-                      if (destination) {
-                        lastSearchKeyRef.current = '';
-                        void fetchNearbyParking(destination, chip.id);
-                      }
-                    }}
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-extrabold transition ${
-                      active
-                        ? activeStyle
-                        : isDark
-                          ? 'border-slate-700 bg-slate-800/70 text-slate-200 hover:border-slate-500'
-                          : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    }`}
-                  >
-                    {chip.id !== 'all' && <CreditCard className="h-3 w-3" />}
-                    {chip.label}
-                  </button>
-                );
-              })}
+              {/* First-Layer Highlighted Top-3 Credit-Card Discount Chains (Multi-Select) */}
+              <div
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-1.5 py-1 ${
+                  isDark
+                    ? 'border-amber-400/45 bg-amber-500/10'
+                    : 'border-amber-400/70 bg-amber-50'
+                }`}
+                role="group"
+                aria-label="信用卡優惠連鎖場站複選篩選"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allThree: TopChainBrand[] = ['dodohome', 'taiwan-parking', '24tps'];
+                    setSelectedBrands((prev) => (prev.length === 3 ? [] : allThree));
+                  }}
+                  title="一鍵全選／取消三間信用卡優惠連鎖停車場"
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-extrabold transition ${
+                    selectedBrands.length === 3
+                      ? 'bg-amber-400 text-slate-950'
+                      : isDark
+                        ? 'text-amber-300 hover:bg-amber-500/20'
+                        : 'text-amber-800 hover:bg-amber-200/70'
+                  }`}
+                >
+                  <CreditCard className="h-3 w-3" />
+                  信用卡優惠
+                </button>
+
+                {(
+                  [
+                    {
+                      id: 'dodohome',
+                      label: '嘟嘟房',
+                      dot: 'bg-orange-400',
+                      activeClass:
+                        'border-orange-300 bg-orange-500 text-white shadow-sm shadow-orange-500/40',
+                      idleDark:
+                        'border-orange-500/50 bg-orange-500/15 text-orange-200 hover:border-orange-400 hover:bg-orange-500/25',
+                      idleLight:
+                        'border-orange-300 bg-orange-100/90 text-orange-800 hover:bg-orange-200/80',
+                      countActive: 'bg-white/25 text-white',
+                      countIdle: isDark
+                        ? 'bg-orange-500/25 text-orange-200'
+                        : 'bg-orange-200 text-orange-900',
+                    },
+                    {
+                      id: 'taiwan-parking',
+                      label: '台灣聯通',
+                      dot: 'bg-sky-400',
+                      activeClass:
+                        'border-sky-300 bg-sky-500 text-white shadow-sm shadow-sky-500/40',
+                      idleDark:
+                        'border-sky-500/50 bg-sky-500/15 text-sky-200 hover:border-sky-400 hover:bg-sky-500/25',
+                      idleLight:
+                        'border-sky-300 bg-sky-100/90 text-sky-800 hover:bg-sky-200/80',
+                      countActive: 'bg-white/25 text-white',
+                      countIdle: isDark
+                        ? 'bg-sky-500/25 text-sky-200'
+                        : 'bg-sky-200 text-sky-900',
+                    },
+                    {
+                      id: '24tps',
+                      label: '24TPS',
+                      dot: 'bg-emerald-400',
+                      activeClass:
+                        'border-emerald-300 bg-emerald-500 text-slate-950 shadow-sm shadow-emerald-500/40',
+                      idleDark:
+                        'border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:border-emerald-400 hover:bg-emerald-500/25',
+                      idleLight:
+                        'border-emerald-300 bg-emerald-100/90 text-emerald-800 hover:bg-emerald-200/80',
+                      countActive: 'bg-slate-950/20 text-slate-950',
+                      countIdle: isDark
+                        ? 'bg-emerald-500/25 text-emerald-200'
+                        : 'bg-emerald-200 text-emerald-900',
+                    },
+                  ] as const
+                ).map((chip) => {
+                  const active = selectedBrands.includes(chip.id);
+                  const count = brandCounts[chip.id];
+
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleBrand(chip.id)}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-extrabold transition ${
+                        active ? chip.activeClass : isDark ? chip.idleDark : chip.idleLight
+                      }`}
+                    >
+                      {active ? (
+                        <Check className="h-3 w-3 stroke-[3]" />
+                      ) : (
+                        <span className={`h-2 w-2 rounded-full ${chip.dot}`} />
+                      )}
+                      <span>{chip.label}</span>
+                      <span
+                        className={`font-mono-num rounded-full px-1.5 py-0 text-[10px] font-extrabold ${
+                          active ? chip.countActive : chip.countIdle
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
 
               <button
                 type="button"
@@ -1181,7 +1290,26 @@ export default function App() {
                   <div className="flex flex-col items-center justify-center gap-2 py-14 text-center text-slate-400">
                     <AlertTriangle className="h-7 w-7 text-amber-400" />
                     <p className="text-sm font-bold text-slate-200">目前篩選條件下無符合場站</p>
-                    <p className="text-xs">請嘗試切換「全部」品牌或取消部分篩選條件。</p>
+                    <p className="text-xs">請嘗試切換「全部」或取消部分篩選條件。</p>
+                    {(selectedBrands.length > 0 ||
+                      flatOnly ||
+                      availableOnly ||
+                      evOnly ||
+                      onlinePayOnly) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedBrands([]);
+                          setFlatOnly(false);
+                          setAvailableOnly(false);
+                          setEvOnly(false);
+                          setOnlinePayOnly(false);
+                        }}
+                        className="mt-1 rounded-full bg-amber-500 px-3.5 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400"
+                      >
+                        重設篩選，顯示全部場站
+                      </button>
+                    )}
                   </div>
                 ) : (
                   filteredLots.map((lot) => {
@@ -1191,16 +1319,39 @@ export default function App() {
                     const heightWarning =
                       defaultVehicle && defaultVehicle.vehicleHeightCm > lot.heightLimitCm;
 
+                    const topChainCardStyle =
+                      lot.brand === 'dodohome'
+                        ? isDark
+                          ? 'border-orange-500/40 border-l-4 border-l-orange-500 bg-orange-500/[0.06] hover:border-orange-400/70'
+                          : 'border-orange-200 border-l-4 border-l-orange-500 bg-orange-50/60 hover:border-orange-300'
+                        : lot.brand === 'taiwan-parking'
+                          ? isDark
+                            ? 'border-sky-500/40 border-l-4 border-l-sky-500 bg-sky-500/[0.06] hover:border-sky-400/70'
+                            : 'border-sky-200 border-l-4 border-l-sky-500 bg-sky-50/60 hover:border-sky-300'
+                          : lot.brand === '24tps'
+                            ? isDark
+                              ? 'border-emerald-500/40 border-l-4 border-l-emerald-500 bg-emerald-500/[0.06] hover:border-emerald-400/70'
+                              : 'border-emerald-200 border-l-4 border-l-emerald-500 bg-emerald-50/60 hover:border-emerald-300'
+                            : isDark
+                              ? 'border-slate-800 bg-slate-900/90 hover:border-slate-700'
+                              : 'border-slate-200 bg-white hover:border-slate-300';
+
                     return (
                       <article
                         key={lot.id}
                         onClick={() => setSelectedLot(lot)}
                         className={`cursor-pointer rounded-2xl border p-3.5 transition ${
                           isSelected
-                            ? 'border-amber-400 bg-amber-500/10 shadow-md'
-                            : isDark
-                              ? 'border-slate-800 bg-slate-900/90 hover:border-slate-700'
-                              : 'border-slate-200 bg-white hover:border-slate-300'
+                            ? `${
+                                lot.brand === 'dodohome'
+                                  ? 'border-l-4 border-l-orange-500'
+                                  : lot.brand === 'taiwan-parking'
+                                    ? 'border-l-4 border-l-sky-500'
+                                    : lot.brand === '24tps'
+                                      ? 'border-l-4 border-l-emerald-500'
+                                      : ''
+                              } border-amber-400 bg-amber-500/10 shadow-md`
+                            : topChainCardStyle
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2.5">

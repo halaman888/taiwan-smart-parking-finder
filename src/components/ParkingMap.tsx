@@ -173,31 +173,60 @@ export function ParkingMap({
               <AdvancedMarker
                 key={lot.id}
                 position={{ lat: lot.lat, lng: lot.lng }}
-                title={lot.name}
-                zIndex={isSelected ? 50 : brand.isTopChain ? 30 : 10}
+                title={`${brand.isTopChain ? `[信用卡優惠・${brand.label}] ` : ''}${lot.name}`}
+                zIndex={isSelected ? 120 : brand.isTopChain ? 70 : 10}
                 onClick={() => onSelectLot(lot)}
               >
-                <div
-                  className={`flex items-center gap-1 rounded-full border-2 px-2 py-1 text-[11px] font-extrabold text-white shadow-lg transition-transform ${
-                    isSelected ? 'scale-115 ring-2 ring-amber-300' : 'hover:scale-105'
-                  }`}
-                  style={{
-                    backgroundColor: brand.pinBg,
-                    borderColor: isSelected ? '#FFFFFF' : brand.pinBorder,
-                  }}
-                >
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-black/25 text-[10px]">
-                    {brand.shortLabel}
-                  </span>
-                  <span className="font-mono-num whitespace-nowrap">
-                    {hasLiveSpaces
-                      ? lot.availableSpaces > 0
-                        ? `餘${lot.availableSpaces} · $${hourlyRate}/h`
-                        : `滿位 · $${hourlyRate}/h`
-                      : `$${hourlyRate}/h`}
-                  </span>
-                  {brand.isTopChain && <CreditCard className="h-3 w-3 text-amber-200" />}
-                </div>
+                {brand.isTopChain ? (
+                  <div
+                    className={`flex flex-col items-center transition-transform ${
+                      isSelected ? 'scale-115' : 'hover:scale-108'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-1.5 rounded-full border-2 border-white px-2.5 py-1 text-xs font-extrabold text-white ${
+                        isSelected ? 'ring-3 ring-amber-300' : ''
+                      }`}
+                      style={{
+                        backgroundColor: brand.pinBg,
+                        boxShadow: `0 4px 14px ${brand.color}AA, 0 0 0 1px ${brand.pinBorder}`,
+                      }}
+                    >
+                      <CreditCard className="h-3.5 w-3.5 shrink-0 text-amber-100" />
+                      <span className="whitespace-nowrap">{brand.label}</span>
+                      <span className="font-mono-num rounded-full bg-black/25 px-1.5 py-0.5 text-[10px] whitespace-nowrap">
+                        {hasLiveSpaces
+                          ? lot.availableSpaces > 0
+                            ? `餘${lot.availableSpaces} · $${hourlyRate}`
+                            : `滿位 · $${hourlyRate}`
+                          : `$${hourlyRate}/h`}
+                      </span>
+                    </div>
+                    <div
+                      className="h-2.5 w-2.5 -translate-y-1 rotate-45 border-r-2 border-b-2 border-white"
+                      style={{ backgroundColor: brand.pinBg }}
+                    />
+                  </div>
+                ) : (
+                  <div
+                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold text-slate-100 shadow-md transition-transform ${
+                      isSelected
+                        ? 'scale-115 border-amber-300 bg-slate-800 ring-2 ring-amber-300'
+                        : 'border-slate-500/80 bg-slate-800/85 opacity-85 hover:opacity-100'
+                    }`}
+                  >
+                    <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-slate-950/60 text-[9px] text-slate-300">
+                      P
+                    </span>
+                    <span className="font-mono-num whitespace-nowrap">
+                      {hasLiveSpaces
+                        ? lot.availableSpaces > 0
+                          ? `餘${lot.availableSpaces} · $${hourlyRate}`
+                          : `滿位`
+                        : `$${hourlyRate}/h`}
+                    </span>
+                  </div>
+                )}
               </AdvancedMarker>
             );
           })}
