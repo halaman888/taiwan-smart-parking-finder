@@ -1,4 +1,5 @@
 import { onRequestGet as handleHealth } from './functions/api/health.js';
+import { onRequestGet as handleMapsConfig } from './functions/api/maps-config.js';
 import { onRequestPost as handleAutocomplete } from './functions/api/places/autocomplete.js';
 import { onRequestPost as handlePlacesSearch } from './functions/api/places/search.js';
 import { onRequestGet as handlePlaceDetails } from './functions/api/places/[placeId].js';
@@ -13,6 +14,9 @@ export default {
 
     if (pathname === '/api/health' && request.method === 'GET') {
       return handleHealth({ request, env });
+    }
+    if (pathname === '/api/maps-config' && request.method === 'GET') {
+      return handleMapsConfig({ request, env });
     }
     if (pathname === '/api/places/autocomplete' && request.method === 'POST') {
       return handleAutocomplete({ request, env });

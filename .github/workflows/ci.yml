@@ -33,6 +33,7 @@ jobs:
           node --check worker.js
           node --check functions/_lib/parking.js
           node --check functions/api/health.js
+          node --check functions/api/maps-config.js
           node --check functions/api/places/autocomplete.js
           node --check functions/api/places/search.js
           node --check "functions/api/places/[placeId].js"

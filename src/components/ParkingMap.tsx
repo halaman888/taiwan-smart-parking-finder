@@ -54,9 +54,31 @@ export function ParkingMap({
   isHoliday,
   apiError,
 }: ParkingMapProps) {
-  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
-  const mapId = import.meta.env.VITE_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID';
+  const buildApiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
+  const buildMapId = import.meta.env.VITE_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID';
+  const [apiKey, setApiKey] = useState<string>(buildApiKey);
+  const [mapId, setMapId] = useState<string>(buildMapId);
+  const [loadingConfig, setLoadingConfig] = useState<boolean>(!buildApiKey);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (buildApiKey) return;
+    let active = true;
+    fetch('/api/maps-config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active) return;
+        if (data?.apiKey) setApiKey(String(data.apiKey));
+        if (data?.mapId) setMapId(String(data.mapId));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingConfig(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [buildApiKey]);
 
   useEffect(() => {
     const win = window as unknown as { gm_authFailure?: () => void };
@@ -68,6 +90,14 @@ export function ParkingMap({
     };
   }, []);
 
+  if (loadingConfig) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-slate-900 text-xs font-semibold text-slate-400">
+        正在載入地圖設定...
+      </div>
+    );
+  }
+
   if (!apiKey || authError) {
     return (
       <div
@@ -78,6 +108,7 @@ export function ParkingMap({
         <p className="text-sm font-semibold">
           {authError || '缺少地圖設定（VITE_GOOGLE_MAPS_API_KEY），無法載入互動地圖。'}
         </p>
+        {apiError && <p className="text-xs text-rose-300">{apiError}</p>}
       </div>
     );
   }

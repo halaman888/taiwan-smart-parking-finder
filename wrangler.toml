@@ -1,6 +1,8 @@
 name = "taiwan-smart-parking-finder"
 main = "worker.js"
 compatibility_date = "2026-01-01"
+# 保留在 Cloudflare Dashboard 設定的 Runtime Variables，避免每次 rebuild/deploy 被清除
+keep_vars = true
 
 [assets]
 directory = "./dist"
