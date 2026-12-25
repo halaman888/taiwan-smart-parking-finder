@@ -209,13 +209,13 @@ export function ParkingMap({
                   </div>
                 ) : (
                   <div
-                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold text-slate-100 shadow-md transition-transform ${
+                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-extrabold text-slate-900 shadow-md backdrop-blur-[1px] transition-transform ${
                       isSelected
-                        ? 'scale-115 border-amber-300 bg-slate-800 ring-2 ring-amber-300'
-                        : 'border-slate-500/80 bg-slate-800/85 opacity-85 hover:opacity-100'
+                        ? 'scale-115 border-amber-500 bg-yellow-200 ring-2 ring-amber-300'
+                        : 'border-amber-400/90 bg-yellow-200/75 hover:bg-yellow-200/95'
                     }`}
                   >
-                    <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-slate-950/60 text-[9px] text-slate-300">
+                    <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-amber-400/75 text-[9px] font-black text-slate-950">
                       P
                     </span>
                     <span className="font-mono-num whitespace-nowrap">
