@@ -1,0 +1,25 @@
+name: Daily Parking Operator & TDX Sync Check
+
+on:
+  schedule:
+    # 每日 UTC 19:00（台灣時間 03:00）
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+jobs:
+  sync-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run Operator & TDX Sync Probe
+        env:
+          TDX_CLIENT_ID: ${{ secrets.TDX_CLIENT_ID }}
+          TDX_CLIENT_SECRET: ${{ secrets.TDX_CLIENT_SECRET }}
+        run: node scripts/sync-operators.mjs

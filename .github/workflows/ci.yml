@@ -1,0 +1,74 @@
+name: CI & Cloudflare Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Lint Firestore security rules
+        run: npm run lint:rules
+
+      - name: Check Cloudflare Worker & Functions syntax
+        run: |
+          node --check worker.js
+          node --check functions/_lib/parking.js
+          node --check functions/api/health.js
+          node --check functions/api/places/autocomplete.js
+          node --check functions/api/places/search.js
+          node --check "functions/api/places/[placeId].js"
+          node --check functions/api/parking/search.js
+          node --check functions/api/sync/operators.js
+
+      - name: Build production bundle
+        env:
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+          VITE_GOOGLE_MAPS_MAP_ID: ${{ vars.VITE_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID' }}
+        run: npm run build
+
+  deploy-cloudflare-workers:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.CLOUDFLARE_API_TOKEN != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build production bundle
+        env:
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+          VITE_GOOGLE_MAPS_MAP_ID: ${{ vars.VITE_GOOGLE_MAPS_MAP_ID || 'DEMO_MAP_ID' }}
+        run: npm run build
+
+      - name: Deploy to Cloudflare Workers (Static Assets + API + Cron)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

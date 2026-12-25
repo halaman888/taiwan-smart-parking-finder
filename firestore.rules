@@ -1,0 +1,337 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// 1. Collection parkingLotSupplements (ID: `${lotId}__${uid}` for community reports)
+//    Fields: ownerId (string, immutable, <= 128), lotId (string, immutable, 1..150),
+//    brand (enum), parkingType (enum), heightLimitCm (number, 120..450),
+//    weekdayRatePerHour/holidayRatePerHour (number, 0..500),
+//    dailyMaxWeekday/dailyMaxHoliday (number, 0..3000), rateNote (string, <= 200),
+//    totalSpaces/availableSpaces (must be -1 for community writes), hasEvCharging (bool),
+//    supportsOnlinePayment (bool), paymentUrl (allowlisted official HTTPS operator URLs or ''),
+//    source (enum, immutable; client writes must be 'community'), updatedAt (server timestamp).
+// 2. Collection userVehicles (ID: auto-generated)
+//    Fields: ownerId (string, immutable, <= 128), plateNumber (string, ^[A-Z0-9-]{4,12}$),
+//    nickname (string, 1..40), vehicleHeightCm (number, 100..400), isEv (bool),
+//    isDefault (bool), createdAt (string, immutable, 1..64).
+// 3. Collection paymentMethods (ID: auto-generated)
+//    Fields: ownerId (string, immutable, <= 128), provider (enum), label (string, 1..60),
+//    maskedDigits (optional string, <= 20), supportedBrands (optional list <= 4 unique enums),
+//    freeHoursPerDay (number, 0..12), isDefault (bool), createdAt (string, immutable, 1..64).
+// 4. Collection activeParkingSessions (ID: auto-generated)
+//    Fields: ownerId/lotId/lotName/lotBrand/lotLat/lotLng/vehiclePlate/freeHours/
+//    reminderMinutesBefore/startedAt/supportsOnlinePayment/paymentUrl (immutable on update),
+//    mutable Find-My-Car fields: floor (<= 20), spotNumber (<= 30), memo (<= 120),
+//    photoDataUrl (<= 250000, '' or raster jpeg/png/webp base64), plus status ('active' -> 'completed') coupled with endedAt.
+//
+// Access Matrix:
+// - parkingLotSupplements -> get/list: any signed-in user (no PII); create/update/delete: owner only with deterministic `${lotId}__${uid}` ID, server timestamp, and allowlisted official payment URLs.
+// - userVehicles -> get/list/create/update/delete: owner only (ownerId == request.auth.uid).
+// - paymentMethods -> get/list/create/update/delete: owner only (ownerId == request.auth.uid).
+// - activeParkingSessions -> get/list/create/update/delete: owner only (ownerId == request.auth.uid).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isRecordOwner(data) {
+      return isAuthenticated() && data.get('ownerId', '') == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidUrl(url) {
+      return url is string
+        && url.size() >= 12
+        && url.size() <= 300
+        && url.lower().matches("^https://[^\\s/]+[.][^\\s/]+(/\\S*)?$");
+    }
+
+    function isBrandPaymentUrlValid(brand, url) {
+      return url is string
+        && (
+          (brand == 'dodohome' && url == 'https://www.dodohome.com.tw/')
+          || (brand == 'taiwan-parking' && url == 'https://www.taiwan-parking.com.tw/#/payment')
+          || (brand == '24tps' && url == 'https://www.24tps.com.tw/')
+          || (brand == 'other' && url == '')
+        );
+    }
+
+    function isValidRasterPhotoDataUrl(val) {
+      return val is string
+        && val.size() <= 250000
+        && (
+          val == ''
+          || (val.size() >= 23 && val[0:23] == 'data:image/jpeg;base64,')
+          || (val.size() >= 22 && val[0:22] == 'data:image/png;base64,')
+          || (val.size() >= 23 && val[0:23] == 'data:image/webp;base64,')
+        );
+    }
+
+    function isValidBrand(brand) {
+      return brand is string
+        && brand in ['dodohome', 'taiwan-parking', '24tps', 'other'];
+    }
+
+    function isValidParkingLotSupplement(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'lotId',
+          'brand',
+          'parkingType',
+          'heightLimitCm',
+          'weekdayRatePerHour',
+          'holidayRatePerHour',
+          'dailyMaxWeekday',
+          'dailyMaxHoliday',
+          'rateNote',
+          'totalSpaces',
+          'availableSpaces',
+          'hasEvCharging',
+          'supportsOnlinePayment',
+          'paymentUrl',
+          'source',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'lotId',
+          'brand',
+          'parkingType',
+          'heightLimitCm',
+          'weekdayRatePerHour',
+          'holidayRatePerHour',
+          'dailyMaxWeekday',
+          'dailyMaxHoliday',
+          'rateNote',
+          'totalSpaces',
+          'availableSpaces',
+          'hasEvCharging',
+          'supportsOnlinePayment',
+          'paymentUrl',
+          'source',
+          'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.lotId is string && data.lotId.size() >= 1 && data.lotId.size() <= 150
+        && isValidBrand(data.brand)
+        && data.parkingType is string && data.parkingType in ['flat', 'mechanical', 'mixed']
+        && data.heightLimitCm is number && data.heightLimitCm >= 120 && data.heightLimitCm <= 450
+        && data.weekdayRatePerHour is number && data.weekdayRatePerHour >= 0 && data.weekdayRatePerHour <= 500
+        && data.holidayRatePerHour is number && data.holidayRatePerHour >= 0 && data.holidayRatePerHour <= 500
+        && data.dailyMaxWeekday is number && data.dailyMaxWeekday >= 0 && data.dailyMaxWeekday <= 3000
+        && data.dailyMaxHoliday is number && data.dailyMaxHoliday >= 0 && data.dailyMaxHoliday <= 3000
+        && data.rateNote is string && data.rateNote.size() <= 200
+        && data.totalSpaces == -1
+        && data.availableSpaces == -1
+        && data.hasEvCharging is bool
+        && data.supportsOnlinePayment is bool
+        && (
+          (!data.supportsOnlinePayment && data.paymentUrl == '')
+          || (data.supportsOnlinePayment && isBrandPaymentUrlValid(data.brand, data.paymentUrl))
+        )
+        && data.source == 'community'
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserVehicle(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'plateNumber',
+          'nickname',
+          'vehicleHeightCm',
+          'isEv',
+          'isDefault',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'plateNumber',
+          'nickname',
+          'vehicleHeightCm',
+          'isEv',
+          'isDefault',
+          'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.plateNumber is string && data.plateNumber.matches("^[A-Z0-9-]{4,12}$")
+        && data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 40
+        && data.vehicleHeightCm is number && data.vehicleHeightCm >= 100 && data.vehicleHeightCm <= 400
+        && data.isEv is bool
+        && data.isDefault is bool
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidPaymentMethod(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'provider',
+          'label',
+          'freeHoursPerDay',
+          'isDefault',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'provider',
+          'label',
+          'maskedDigits',
+          'supportedBrands',
+          'freeHoursPerDay',
+          'isDefault',
+          'createdAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.provider is string
+        && data.provider in ['line_pay', 'jkopay', 'apple_pay', 'google_pay', 'credit_card']
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 60
+        && (!('maskedDigits' in data) || (data.maskedDigits is string && data.maskedDigits.size() <= 20))
+        && (!('supportedBrands' in data) || (
+          data.supportedBrands is list
+          && data.supportedBrands.size() <= 4
+          && data.supportedBrands.toSet().size() == data.supportedBrands.size()
+          && data.supportedBrands.hasOnly(['dodohome', 'taiwan-parking', '24tps', 'other'])
+        ))
+        && data.freeHoursPerDay is number && data.freeHoursPerDay >= 0 && data.freeHoursPerDay <= 12
+        && data.isDefault is bool
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidActiveParkingSession(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'lotId',
+          'lotName',
+          'lotBrand',
+          'lotLat',
+          'lotLng',
+          'vehiclePlate',
+          'freeHours',
+          'reminderMinutesBefore',
+          'startedAt',
+          'supportsOnlinePayment',
+          'status'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'lotId',
+          'lotName',
+          'lotBrand',
+          'lotLat',
+          'lotLng',
+          'vehiclePlate',
+          'freeHours',
+          'reminderMinutesBefore',
+          'startedAt',
+          'endedAt',
+          'floor',
+          'spotNumber',
+          'memo',
+          'photoDataUrl',
+          'supportsOnlinePayment',
+          'paymentUrl',
+          'status'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
+        && data.lotId is string && data.lotId.size() >= 1 && data.lotId.size() <= 160
+        && data.lotName is string && data.lotName.size() >= 1 && data.lotName.size() <= 120
+        && isValidBrand(data.lotBrand)
+        && data.lotLat is number && data.lotLat >= -90 && data.lotLat <= 90
+        && data.lotLng is number && data.lotLng >= -180 && data.lotLng <= 180
+        && data.vehiclePlate is string && data.vehiclePlate.size() >= 1 && data.vehiclePlate.size() <= 16
+        && data.freeHours is number && data.freeHours >= 0 && data.freeHours <= 12
+        && data.reminderMinutesBefore is number && data.reminderMinutesBefore >= 1 && data.reminderMinutesBefore <= 120
+        && data.startedAt is string && data.startedAt.size() >= 1 && data.startedAt.size() <= 64
+        && (!('endedAt' in data) || (data.endedAt is string && data.endedAt.size() <= 64))
+        && (!('floor' in data) || (data.floor is string && data.floor.size() <= 20))
+        && (!('spotNumber' in data) || (data.spotNumber is string && data.spotNumber.size() <= 30))
+        && (!('memo' in data) || (data.memo is string && data.memo.size() <= 120))
+        && (!('photoDataUrl' in data) || isValidRasterPhotoDataUrl(data.photoDataUrl))
+        && data.supportsOnlinePayment is bool
+        && (
+          (!data.supportsOnlinePayment && (!('paymentUrl' in data) || data.paymentUrl == ''))
+          || (
+            data.supportsOnlinePayment
+            && (!('paymentUrl' in data) || data.paymentUrl == '' || isValidUrl(data.paymentUrl))
+          )
+        )
+        && data.status is string && data.status in ['active', 'completed'];
+    }
+
+    match /parkingLotSupplements/{supplementId} {
+      allow get, list: if isAuthenticated();
+      allow create: if isRecordOwner(request.resource.data)
+        && isValidParkingLotSupplement(request.resource.data)
+        && supplementId == request.resource.data.lotId + '__' + request.auth.uid;
+      allow update: if isRecordOwner(resource.data)
+        && isValidParkingLotSupplement(request.resource.data)
+        && supplementId == resource.data.lotId + '__' + request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'lotId', 'source']);
+      allow delete: if isRecordOwner(resource.data);
+    }
+
+    match /userVehicles/{vehicleId} {
+      allow get: if isRecordOwner(resource.data);
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isRecordOwner(request.resource.data)
+        && isValidUserVehicle(request.resource.data);
+      allow update: if isRecordOwner(resource.data)
+        && isValidUserVehicle(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+      allow delete: if isRecordOwner(resource.data);
+    }
+
+    match /paymentMethods/{methodId} {
+      allow get: if isRecordOwner(resource.data);
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isRecordOwner(request.resource.data)
+        && isValidPaymentMethod(request.resource.data);
+      allow update: if isRecordOwner(resource.data)
+        && isValidPaymentMethod(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+      allow delete: if isRecordOwner(resource.data);
+    }
+
+    match /activeParkingSessions/{sessionId} {
+      allow get: if isRecordOwner(resource.data);
+      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isRecordOwner(request.resource.data)
+        && isValidActiveParkingSession(request.resource.data)
+        && request.resource.data.status == 'active'
+        && !('endedAt' in request.resource.data);
+      allow update: if isRecordOwner(resource.data)
+        && resource.data.status == 'active'
+        && isValidActiveParkingSession(request.resource.data)
+        && (
+          (request.resource.data.status == 'active' && !('endedAt' in request.resource.data))
+          || (
+            request.resource.data.status == 'completed'
+            && 'endedAt' in request.resource.data
+            && request.resource.data.endedAt.size() >= 1
+          )
+        )
+        && areImmutableFieldsUnchanged([
+          'ownerId',
+          'lotId',
+          'lotName',
+          'lotBrand',
+          'lotLat',
+          'lotLng',
+          'vehiclePlate',
+          'freeHours',
+          'reminderMinutesBefore',
+          'startedAt',
+          'supportsOnlinePayment',
+          'paymentUrl'
+        ]);
+      allow delete: if isRecordOwner(resource.data);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

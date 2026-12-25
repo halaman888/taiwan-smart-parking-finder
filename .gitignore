@@ -1,0 +1,27 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log
+coverage/
+*.tsbuildinfo
+
+# Home directory dotfiles (not project files)
+.android/
+.gradle/
+.gemini/
+.cache/
+.config/
+.local/
+.npm/
+.bun/
+.bash_logout
+.bashrc
+.profile
+.bash_history
+.lesshst
+.gitconfig
+.ssh/
+.wget-hsts
